@@ -1,7 +1,7 @@
 interface:
-  display_name: "WeChat Video"
-  short_description: "Generate daily or weekly WeChat videos from a local vault"
-  brand_color: "#CD704F"
-  default_prompt: "Use $wechat-video to turn local vault content into a daily or weekly 3:4 WeChat video and cover."
+  display_name: "微信静音信号短片"
+  short_description: "将真实素材制成6–12秒无配音视频号信号短片"
+  brand_color: "#21E6D5"
+  default_prompt: "Use $wechat-silent-signal-video to turn these verified source images into a 6–12 second vertical WeChat Channels clip with instrumental BGM only."
 policy:
   allow_implicit_invocation: true
