@@ -1,7 +1,4 @@
 interface:
-  display_name: "WeChat Video"
-  short_description: "Generate daily or weekly WeChat videos from a local vault"
-  brand_color: "#CD704F"
-  default_prompt: "Use $wechat-video to turn local vault content into a daily or weekly 3:4 WeChat video and cover."
-policy:
-  allow_implicit_invocation: true
+  display_name: "微信旁白新闻蒙太奇"
+  short_description: "复刻固定标题、真实素材蒙太奇、句级旁白与白色胶囊字幕的视频号新闻短片"
+  default_prompt: "Use $wechat-narrated-news-montage to turn verified source images or clips and a short Chinese script into a 24–40 second narrated WeChat Channels news montage, defaulting to native 3:4 with sentence-synced pill captions and ducked instrumental BGM."

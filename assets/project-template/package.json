@@ -1,0 +1,15 @@
+{
+  "name": "wechat-narrated-news-montage-project",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "validate": "node scripts/validate-project.mjs --project .",
+    "lint": "npx --yes hyperframes@0.8.17 lint .",
+    "check": "npm run validate && npx --yes hyperframes@0.8.17 check . --samples 20 --at-transitions",
+    "snapshot": "node scripts/snapshot-project.mjs --project .",
+    "preview": "npm run check && npx --yes hyperframes@0.8.17 preview --background",
+    "render:raw": "npx --yes hyperframes@0.8.17 render . --quality high --output renders/raw.mp4",
+    "finalize": "node scripts/finalize-output.mjs --project . --input renders/raw.mp4 --output output/video.mp4",
+    "render": "npm run render:raw && npm run finalize"
+  }
+}

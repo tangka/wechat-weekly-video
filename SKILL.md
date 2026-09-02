@@ -1,173 +1,39 @@
 ---
-name: wechat-video
-description: Create short narrated WeChat public account videos from a local公众号 vault, including draft articles, daily update material, weekly recap material, and social-post summaries. Use when asked to turn Codex/ClaudeDevs/公众号 vault content into a 3:4 WeChat Channels-ready MP4 plus cover image, with daily and weekly template modes, article-to-scene planning, local asset matching, TypeScript scripts, HyperFrames rendering, TTS narration, material-center BGM mixing, and QA checks.
+name: wechat-narrated-news-montage
+description: Create 24–40 second narrated WeChat Channels news montages from verified real images or video clips. Use when the user wants the fixed-headline, full-width source montage, sentence-synced white pill captions, Chinese voiceover, and ducked instrumental-BGM style shown in a reference video. Default to native 3:4 for Channels; support 9:16 when explicitly requested. Do not use for silent 6–12 second signal loops, talking-head recuts, or publishing.
 ---
 
-# WeChat Video
+# WeChat Narrated News Montage
 
-Create a reproducible video project from a local公众号 vault. The skill supports two template modes:
-
-- `daily`: daily updates / 今日动态.
-- `weekly`: weekly recap / 周刊复盘.
-
-Each generated project outputs exactly two publishable artifacts:
-
-- `output/<slug>.mp4`
-- `output/<slug>-cover.png`
-
-Default target: `1080x1440`, `3:4`, `30fps`, about `45-60s`.
-
-## Hard Rules
-
-- Use TypeScript scripts for project automation. Do not add Python scripts to the generated video project.
-- Use HyperFrames for authored motion graphics. Produce native `1080x1440`; do not fake `3:4` by padding a shorter composition after render.
-- Treat `video.config.json` as the source of truth for account, title, dimensions, voice, BGM, scenes, output names, and cover timestamp.
-- Set `template.kind` to `daily` or `weekly`. Use `daily` for today's product/community updates, and `weekly` for recap videos that summarize a multi-day theme.
-- Generate or re-synthesize narration for the target duration. Do not stretch old audio unless the user explicitly asks.
-- Deliver video plus cover. The cover must match the configured output dimensions.
-- Run QA before handoff: `ffprobe` dimensions/duration, HyperFrames `validate`/`inspect`, contact sheet, and at least one hero-frame extraction.
-- Treat audio loudness as part of QA. Final videos should not be quiet on a phone; the template normalizes to about `-13 LUFS`, and `npm run qa` reports `audio_mean`.
-- Use the material-center BGM mode unless the user explicitly asks for a different track: `Mixkit Tech House Vibes 130`, copied into generated projects as `assets/materials/bgm/mixkit-tech-house-vibes-130.mp3`, with `bgm.volume=0.035`, `fadeIn=0.8`, and `fadeOut=1`. Do not synthesize BGM with FFmpeg oscillators/noise for normal runs.
-- Do not leave scenes static after the entrance animation. Every scene should have obvious continuous motion during its hold: visible sweep lines, moving dots/rings, background parallax, and card/point movement. Subtle drift alone is not enough.
-- Use official/source-account avatars for brand logos. Do not invent a brand logo, redraw another company's logo, or substitute a fan/community account avatar for an official company account.
-- If an X/Twitter card screenshot already exists, use that original card as the primary scene visual. Do not shrink it into a small thumbnail inside another decorative card; make the X card large enough to read on a phone.
+Build the clean creator video, not a recording of the WeChat player. Never burn iOS status bars, Channels navigation, author rows, engagement buttons, descriptions, comments, or progress controls into the output.
 
 ## Workflow
 
-1. Locate the article draft and source materials under the公众号 vault, usually `<vault>/微信公众号/<账号>/待发布/...` and `<vault>/微信公众号/<账号>/素材库/<日期>/...`.
-2. Prefer article-first planning when a draft Markdown exists:
+1. Inspect the reference and source media with `media-use`. Separate creator content from player chrome.
+2. Verify every factual visual and record a stable `sourceId`. Use direct real source images or clips; do not generate fake product, experiment, social-post, or UI evidence.
+3. Write `story.json` following [story-schema.md](references/story-schema.md). Keep one complete, punctuated sentence per `speech + capsule + visual` tuple. Use continuous delivery unless the user explicitly supplies separate voice clips. Choose and record one final `voice.preset` from the four maintained presets below; the skill makes this choice unless the user explicitly selects a voice.
+4. Create a fresh project:
 
-```bash
-npx --yes tsx /path/to/wechat-video/scripts/plan-from-article.ts \
-  --article /path/to/draft.md \
-  --out /path/to/article/video \
-  --materials /path/to/material-folder \
-  --force
-```
+   `node scripts/create-project.mjs --story /absolute/story.json --out /absolute/output-project`
 
-This creates the video project, writes `video.config.json`, copies matched images into `assets/`, sets official/source logos, and writes `video-plan.md` for review.
+5. Run `npm run check` and `npm run snapshot` inside the project. Inspect every beat midpoint and transition. Fix overflow, unreadable evidence, or unsafe placement before rendering.
+6. Render only when the user has asked for a finished video: `npm run render`.
+7. Read `qa/report.json` and inspect `output/cover.png`, `qa/contact-sheet.jpg`, and the full `output/video.mp4`. Report an artifact as rendered only after these checks pass. Publishing is a separate action and is never implied.
 
-3. If no article exists, create an empty project from the bundled template:
+## Hard Contract
 
-```bash
-npx --yes tsx /path/to/wechat-video/scripts/new-project.ts --out /path/to/article/video
-```
+- Default canvas: 1080×1440, 30fps, 24–40 seconds. Allow 1080×1920 only when requested.
+- Keep the fixed headline/deck, source band, and pill captions within the geometry in [format-contract.md](references/format-contract.md).
+- Require 8–14 beats. Each beat must have one complete sentence ending in punctuation, a single-line white pill caption, a real visual, and a source ID. In continuous mode, real subtitle timestamps determine visual durations; do not force speech into arbitrary equal-length shots.
+- Generate one continuous TTS narration by default. The maintained presets are `mandarin-sunshine-male` (试听 3), `mandarin-lively-female` (试听 5), `liaoning-humorous-female` (试听 7), and `shaanxi-bright-female` (试听 8). Choose `mandarin-sunshine-male` for technology, business, or factual news; choose `mandarin-lively-female` for a lighter product, human-interest, or service reminder; use either regional preset only when the subject, quoted language, or intended comic energy genuinely supports that accent. Never rotate regional accents randomly. An explicit user choice overrides this policy.
+- Record the resolved preset in `story.json`; do not leave `auto` as a value. Preserve `voice.name` only as a legacy advanced override, and fail closed if `voice.preset` and `voice.name` are both present. If neither is present, deterministically fall back to `mandarin-sunshine-male`.
+- Set `voice.delivery` to `continuous`; use `per-beat` only for separately supplied, verified voice clips or an explicit segmented-read request. For continuous delivery, align each complete beat sentence from word-boundary timestamps captured in the same synthesis stream as the audio. Never infer semantic cuts by requiring a fixed number of silence gaps. Keep the 0.65-second interior-silence rule only as a quality failure. Never compress separate sentences into shot windows, remove silence with a stop-at-first-pause filter, or silently substitute another voice. Preserve the raw narration, word-boundary metadata, SRT transcript, `qa/narration-stem.wav`, per-sentence audit slices, and `qa/bgm-stem.wav`.
+- Show every source in full by default with `contain`. Cropping requires `fit: cover` and explicit `allowCrop: true`; missing authorization fails closed.
+- Duck instrumental BGM under speech, mix to one final audio stream, normalize near -15 LUFS, and keep true peak at or below -1.5 dBFS.
+- Match the reference's motion source: video beats use one-frame hard cuts and keep their native motion. Static image beats after the opener automatically use the crop-safe `contain-settle` fallback (scale `0.96 → 1` over 8 frames, no opacity or translation) so a still-only montage does not freeze. An explicit `transitionIn: { "preset": "cut" }` may disable it. Do not add generic crossfades, slides, card frames, browser shells, fake device chrome, or decorative panels around evidence.
+- A blue slanted banner is not a default template element. Use it only when the story explicitly requests one; otherwise treat such a banner in source footage as baked source content.
+- Keep the lower region visually quiet for Channels overlays: at least the bottom 20% on native 3:4 and the bottom 30% on 9:16.
+- Preserve source provenance with file SHA-256, decoded-image hash where applicable, video trim ranges, and stable source IDs.
+- Fail closed on missing narration, incomplete sentence text, transcript coverage mismatch, any interior narration silence of 0.65 seconds or more, timing/count mismatch, loss of the final spoken word or configured tail hold, repeated fake sources, unlicensed BGM, silent stems, layout overflow, black frames, or wrong dimensions. Ignore codec/container padding after the intended narration window when deciding truncation.
 
-4. Review and edit `/path/to/article/video/video.config.json`.
-   - Reusable completed examples live under `examples/video-configs/`; copy one into a generated project as `video.config.json` when starting a similar Codex/Claude daily or weekly video.
-5. Put extra local assets under `/path/to/article/video/assets/` if needed. Reusable skill materials are copied into `/path/to/article/video/assets/materials/`.
-   - Reuse BGM and voice snippets from `/path/to/article/video/assets/materials/bgm-presets.json` and `/path/to/article/video/assets/materials/voice-presets.json`.
-   - Reuse bundled official avatars from `assets/official-logos/` when a video needs Codex, Claude, OpenAI, or Anthropic source identity.
-6. Run:
-
-```bash
-npm run build
-```
-
-7. Inspect `output/qa/contact-sheet.jpg` and important frames. Fix layout in `index.html` or scene text, then rebuild if needed.
-8. Open the final MP4 for review.
-
-## Config
-
-Read [references/config-schema.md](references/config-schema.md) before writing `video.config.json`.
-
-Required scene fields:
-
-- `eyebrow`
-- `chip`
-- `headline`
-- `note`
-- `caption`
-- `speech`
-
-Optional scene fields:
-
-- `ghost`
-- `points`
-- `card`
-- `logo` (right-bottom audio-reactive badge override; default is `brand.logo`)
-
-Use 5-6 scenes for a 50s video. Keep `speech` short enough for the configured target duration.
-
-Template fields:
-
-- `template.kind`: `daily` or `weekly`
-- `template.source`: usually `vault`
-
-## What Users Can Customize
-
-For one video, edit the generated project rather than this skill repository:
-
-- `/path/to/article/video/video.config.json` for title, script, scenes, voice, BGM, output names, dimensions, logos, and source cards.
-- `/path/to/article/video/assets/` for screenshots, X covers, source images, logos, local BGM, and background images.
-- `/path/to/article/video/assets/materials/` for reusable BGM, background, source-card, and voice/BGM preset assets copied from the skill.
-- `/path/to/article/video/index.html` for one-off layout, typography, card, background, or animation changes.
-
-For future videos, edit the bundled template:
-
-- `assets/materials/` for reusable assets and presets that should be copied into every generated project.
-- `assets/hyperframes-template/video.config.json` for default voice, BGM, audio loudness, dimensions, and output conventions.
-- `assets/hyperframes-template/index.html` for default visual design and motion behavior.
-- `assets/official-logos/` for reusable official/source avatars.
-
-Custom BGM is controlled by `bgm.file`, `bgm.sourceUrl`, `bgm.volume`, `bgm.fadeIn`, and `bgm.fadeOut`. Use a local file under `assets/` or provide `sourceUrl` so `npm run bgm` can download it.
-
-Custom narration is controlled by `voice.voice`, `voice.rate`, `voice.pitch`, and `voice.gapSeconds`. Final loudness is controlled by `audio.voiceGain`, `audio.targetI`, `audio.targetLRA`, and `audio.targetTP`.
-
-Voice presets can be auditioned before rendering:
-
-```bash
-npm run voices
-npm run voices -- --preset tech_male_commentary
-```
-
-Samples are written to `assets/materials/voice-samples/`.
-
-## Visual Constraints
-
-Read [references/visual-qa.md](references/visual-qa.md) before final render.
-
-Key constraints:
-
-- Keep all real text inside safe margins.
-- Mark purely decorative pseudo-text with `data-layout-ignore` or render it through CSS pseudo-elements so contrast/layout checks do not treat it as body copy.
-- If an element intentionally overflows for background texture, mark it with `data-layout-allow-overflow`.
-- Make Reddit/X/source cards legible but secondary to the episode claim. For existing X/Twitter card screenshots, render the screenshot itself as the dominant card visual instead of rebuilding a tiny duplicate card around it.
-- Avoid still frames. If a scene visually holds for more than about one second, add obvious ambient movement rather than leaving every layer fixed.
-- Keep signal lines visibly breathing/growing and the lower-right logo badge pulsing during spoken sections.
-- Use the actual source account avatar for the lower-right logo badge, such as `@OpenAI` for OpenAI material and `@AnthropicAI` for Anthropic material.
-
-## Dependencies
-
-The generated project expects:
-
-- Node.js with `npx`
-- `ffmpeg` and `ffprobe`
-- Network access for `node-edge-tts` when using the default Edge TTS provider
-- HyperFrames CLI available through `npx --yes hyperframes@0.7.17`
-- No browser network is required for animation runtime: GSAP is bundled under `assets/vendor/gsap.min.js`.
-
-## Sharing And Installation
-
-This skill is intentionally self-contained so the same git repository can be used by Codex and Claude Code.
-
-Install by cloning the repository, then link the same directory into each agent runtime:
-
-```bash
-ln -s /path/to/wechat-video ~/.codex/skills/wechat-video
-ln -s /path/to/wechat-video ~/.claude/skills/wechat-video
-```
-
-Codex reads `SKILL.md` and `agents/openai.yaml`. Claude Code reads `SKILL.md`; it can ignore `agents/openai.yaml`.
-
-## Output Contract
-
-Before final response, confirm:
-
-- MP4 exists at `outputs.video`
-- cover exists at `outputs.cover`
-- MP4 width/height equals `duration.width`/`duration.height`
-- MP4 display aspect ratio is `3:4` for the default preset
-- cover dimensions equal the video dimensions
-- `npm run qa` reports an acceptable `audio_mean`; if it fails as too quiet, raise `audio.targetI` or `audio.voiceGain`
-- QA images exist under `output/qa/`
+Read [qa-contract.md](references/qa-contract.md) before approving a result.
