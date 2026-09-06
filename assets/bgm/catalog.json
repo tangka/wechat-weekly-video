@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "presets": {
+    "romanticism-reference": {
+      "file": "romanticism-reference.m4a",
+      "title": "Romanticism · 用户参考片配乐片段",
+      "source": "user-provided:sha256:43500cab468a1b2f7ae8f077eb0c4ed589d914644d223fb4b51f8d9b0f00bccb#audio:0",
+      "license": "User-provided reference; public-use rights unverified",
+      "rightsStatus": "user-provided-unverified",
+      "vocalReview": "not-auditioned",
+      "durationSeconds": 8,
+      "sha256": "4dce8cac5aa2991c228a82e698f02c6ddc19de54ac78fa359c5ddea1921e1206",
+      "referenceFile": "../references/split-overlay-20260906.mp4",
+      "referenceSha256": "43500cab468a1b2f7ae8f077eb0c4ed589d914644d223fb4b51f8d9b0f00bccb",
+      "titleEvidence": "录屏入口标签是Romanticism；实际音轨识别并比对为OPR (DNSL Remix)，完整版见opr-dnsl-original。",
+      "selection": "explicit-preset-only"
+    },
+    "opr-dnsl-original": {
+      "file": "opr-dnsl-original.m4a",
+      "title": "Gesaffelstein - OPR (DNSL Remix)",
+      "source": "https://soundcloud.com/dnslmusic/gesaffelstein-opr-dnsl-remix",
+      "license": "all-rights-reserved",
+      "rightsStatus": "public-use-unverified",
+      "vocalReview": "not-auditioned",
+      "durationSeconds": 192.04644,
+      "sha256": "06328a75b2d1c0228f6f76ea9fadaca7de68490e6605b82a52397586e69990ff",
+      "referenceSha256": "43500cab468a1b2f7ae8f077eb0c4ed589d914644d223fb4b51f8d9b0f00bccb",
+      "selection": "explicit-preset-only",
+      "suggestedStartSeconds": 171.55,
+      "titleEvidence": "参考音轨Shazam识别OPR (DNSL Remix)；YouTube转载简介指向DNSL本人；作者SoundCloud原帖相符，整曲频谱与参考片匹配0.883。",
+      "referenceMatch": {
+        "spectralCorrelation": 0.8829,
+        "referenceDurationToSourceRatio": 0.925,
+        "sourceStartSeconds": 171.55
+      }
+    }
+  }
+}

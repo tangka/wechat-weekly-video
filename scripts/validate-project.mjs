@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { validateSceneContract } from "./scene-contract.mjs";
+import { sceneHtml } from "./scene-template.mjs";
 
 function parseProject(argv) {
   const index = argv.indexOf("--project");
@@ -94,6 +96,10 @@ async function main() {
   const config = JSON.parse(await readFile(path.join(projectDir, "video.config.json"), "utf8"));
   const manifest = JSON.parse(await readFile(path.join(projectDir, "source-manifest.json"), "utf8"));
   const html = await readFile(path.join(projectDir, "index.html"), "utf8");
+  const template = config.template || "standard";
+  const splitOverlay = template === "split-overlay";
+  const sceneBased = splitOverlay && config.schemaVersion === 2;
+  if (!["standard", "split-overlay"].includes(template)) errors.push(`unknown template: ${template}`);
 
   if (manifest.schemaVersion !== 2) errors.push("source manifest schemaVersion must be 2");
 
@@ -107,8 +113,8 @@ async function main() {
   if (config.width !== expectedSize[0] || config.height !== expectedSize[1]) {
     errors.push(`unexpected canvas ${config.width}x${config.height} for ${config.aspect}`);
   }
-  if (!Array.isArray(config.titleLines) || config.titleLines.length < 1 || config.titleLines.length > 2) {
-    errors.push("titleLines must contain one or two lines");
+  if (!Array.isArray(config.titleLines) || config.titleLines.length < 1 || config.titleLines.length > (splitOverlay ? 3 : 2)) {
+    errors.push(`titleLines must contain one to ${splitOverlay ? 3 : 2} lines`);
   }
   for (const line of config.titleLines || []) {
     if (charCount(line) > 18) errors.push(`title line exceeds 18 characters: ${line}`);
@@ -119,8 +125,32 @@ async function main() {
     if (charCount(bullet) > 30) errors.push(`bullet exceeds 30 characters: ${bullet}`);
     else if (charCount(bullet) > 24) warnings.push(`bullet is dense (${charCount(bullet)} characters): ${bullet}`);
   }
-  if (!Array.isArray(config.images) || config.images.length < 2 || config.images.length > 3) {
-    errors.push("images must contain two or three sources");
+  if (!Array.isArray(config.images) || config.images.length < 2 || config.images.length > (splitOverlay ? 5 : 3)) {
+    errors.push(`images must contain two to ${splitOverlay ? 5 : 3} sources`);
+  }
+  if (sceneBased) {
+    const brief = JSON.parse(await readFile(path.join(projectDir, "production-brief.json"), "utf8"));
+    errors.push(...validateSceneContract(config, brief, manifest, html, sceneHtml(config)));
+    if (config.cover && await sha256(resolveInside(projectDir, config.cover.image)) !== config.cover.sha256) errors.push("Cover hash differs from the approved asset");
+    for (const scene of config.scenes) {
+      if (scene.role === "source" && charCount(scene.caption) > scene.durationFrames / config.fps * 14) warnings.push(`${scene.id} caption is dense; review at normal speed`);
+    }
+  } else if (splitOverlay) {
+    if (typeof config.body !== "string" || !config.body.trim() || charCount(config.body) > 110) {
+      errors.push("split-overlay body must contain 1–110 characters");
+    }
+    if (config.bullets?.length) errors.push("split-overlay uses body instead of bullets");
+    if (!html.includes('id="body-copy"')) errors.push("split-overlay body-copy element is missing");
+    const animation = config.entryAnimation;
+    if (animation?.type !== "blur-zoom" || animation.duration !== 0.3 || animation.opener !== "clear") {
+      errors.push("split-overlay requires the 0.3s blur-zoom preset with a clear opener");
+    }
+    if (animation?.scale !== 1.18 || animation.blur !== 1 || animation.exposure !== 0.25) {
+      errors.push("split-overlay blur-zoom parameters do not match the maintained preset");
+    }
+    if (charCount(config.body) > 80) warnings.push("split-overlay body is dense; review at normal playback speed");
+  } else if (config.body || config.entryAnimation) {
+    errors.push("body and entryAnimation belong to the split-overlay template");
   }
 
   const forbiddenConfigKeys = Object.keys(config).filter((key) => /voice|speech|narration|tts/i.test(key));
@@ -190,9 +220,31 @@ async function main() {
   try {
     const bgmPath = resolveInside(projectDir, config.bgm);
     const bgmHash = await sha256(bgmPath);
-    if (manifest.bgm?.loopSha256 !== bgmHash) errors.push("BGM loop hash does not match manifest");
+    if (splitOverlay) {
+      if (manifest.bgm?.preparedSha256 !== bgmHash) errors.push("Continuous BGM hash does not match manifest");
+      const playback = config.bgmPlayback;
+      if (JSON.stringify(playback) !== JSON.stringify(manifest.bgm?.playback)) errors.push("BGM playback provenance does not match config");
+      if (playback?.mode !== "continuous" || playback?.playbackRate !== 1 || playback?.volume !== 1) {
+        errors.push("split-overlay BGM must use a continuous original-speed excerpt at constant volume");
+      }
+      if (!Number.isFinite(playback?.sourceStartSeconds) || playback.sourceStartSeconds < 0 ||
+          playback?.durationSeconds !== config.duration ||
+          playback?.sourceEndSeconds !== playback?.sourceStartSeconds + config.duration ||
+          !Number.isFinite(playback?.sourceDurationSeconds) ||
+          playback.sourceEndSeconds > playback.sourceDurationSeconds + 1 / 48000) {
+        errors.push("Continuous BGM source interval is invalid or exceeds the source duration");
+      }
+      if (!html.includes(`src="${config.bgm}"`)) errors.push("Continuous BGM HTML source does not match config");
+    } else if (manifest.bgm?.loopSha256 !== bgmHash) errors.push("BGM loop hash does not match manifest");
     for (const field of ["title", "source", "license"]) {
       if (!manifest.bgm?.[field]) errors.push(`BGM provenance is missing ${field}`);
+    }
+    if (config.bgmPreset && manifest.bgm?.id !== config.bgmPreset) errors.push("BGM preset does not match the manifest");
+    if (manifest.bgm?.rightsStatus === "user-provided-unverified") {
+      warnings.push("user-provided reference audio: public-use rights are unverified");
+    }
+    if (manifest.bgm?.vocalReview === "not-auditioned") {
+      warnings.push("reference audio has not received a human vocal-content review");
     }
     const metadata = probe(bgmPath);
     const streams = metadata.streams?.filter((item) => item.codec_type === "audio") || [];
@@ -207,13 +259,22 @@ async function main() {
   }
 
   const starts = config.timeline?.imageStarts || [];
-  const visibleEnds = [...starts.slice(1), config.timeline?.fadeStart];
+  const clearStarts = splitOverlay ? (config.timeline?.imageClearStarts || []) : starts;
+  const visibleEnds = [...starts.slice(1), sceneBased ? config.duration : config.timeline?.fadeStart];
   if (starts.length !== config.images?.length) errors.push("timeline imageStarts count does not match images");
+  if (clearStarts.length !== starts.length) errors.push("timeline imageClearStarts count does not match images");
+  const coverDuration = sceneBased ? (config.scenes.find((scene) => scene.role === "cover")?.durationFrames ?? 0) / config.fps : 0;
+  if (starts[0] !== coverDuration) errors.push("First source must start immediately after the optional cover");
   for (let index = 0; index < starts.length; index += 1) {
-    const hold = Number(visibleEnds[index]) - Number(starts[index]);
-    if (!Number.isFinite(hold) || hold < 1.5) errors.push(`source image ${index + 1} is visible for less than 1.5 seconds`);
+    const animated = sceneBased ? config.scenes.filter((scene) => scene.role === "source")[index]?.motion === "all" : splitOverlay && index > 0;
+    const expectedClear = starts[index] + (animated ? 0.3 : 0);
+    if (!Number.isFinite(clearStarts[index]) || Math.abs(clearStarts[index] - expectedClear) > 0.002) {
+      errors.push(`source image ${index + 1} clear-start does not match its entrance`);
+    }
+    const hold = Number(visibleEnds[index]) - Number(clearStarts[index]);
+    if (!Number.isFinite(hold) || hold < 1.499) errors.push(`source image ${index + 1} is fully clear for less than 1.5 seconds`);
   }
-  if (!(config.timeline?.fadeStart < config.timeline?.loopStart && config.timeline?.loopStart < config.duration)) {
+  if (!sceneBased && !(config.timeline?.fadeStart < config.timeline?.loopStart && config.timeline?.loopStart < config.duration)) {
     errors.push("fadeStart and loopStart are invalid");
   }
 

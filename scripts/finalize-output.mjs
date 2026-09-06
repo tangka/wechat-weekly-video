@@ -60,6 +60,68 @@ function parseLoudness(log) {
   };
 }
 
+function audioTiming(filePath, expectedSamples, requireAacPackets = false) {
+  const metadata = JSON.parse(run("ffprobe", [
+    "-v", "error", "-select_streams", "a:0", "-show_packets", "-show_streams",
+    "-show_entries", "stream=sample_rate,time_base,duration_ts:packet=pts,dts,duration",
+    "-of", "json", filePath,
+  ], "audio sample and timestamp verification"));
+  const stream = metadata.streams?.[0];
+  const sampleRate = Number(stream?.sample_rate);
+  const timeBase = fraction(stream?.time_base);
+  const streamSamples = Math.round(Number(stream?.duration_ts) * timeBase * sampleRate);
+  if (sampleRate !== 48000 || streamSamples !== expectedSamples) {
+    throw new Error(`Continuous BGM must contain ${expectedSamples} samples at 48000Hz; found ${streamSamples} at ${sampleRate}Hz.`);
+  }
+  const packets = metadata.packets || [];
+  if (!packets.length) throw new Error("Continuous BGM has no audio packets.");
+  let previousEnd = null;
+  let effectiveSamples = 0;
+  let largestPacketSamples = 0;
+  for (const packet of packets) {
+    const start = Math.round(Number(packet.pts) * timeBase * sampleRate);
+    const count = Math.round(Number(packet.duration) * timeBase * sampleRate);
+    if (!Number.isFinite(start) || !Number.isFinite(count) || count <= 0 ||
+        (previousEnd !== null && start !== previousEnd)) {
+      throw new Error(`Continuous BGM has an audio timestamp gap or overlap at ${start / 48000}s.`);
+    }
+    if (requireAacPackets && count > 1024) {
+      throw new Error(`Continuous BGM has an overlong AAC packet (${count} samples) at ${start / 48000}s.`);
+    }
+    effectiveSamples += Math.max(0, Math.min(start + count, expectedSamples) - Math.max(start, 0));
+    largestPacketSamples = Math.max(largestPacketSamples, count);
+    previousEnd = start + count;
+  }
+  if (effectiveSamples !== expectedSamples) {
+    throw new Error(`Continuous BGM packet coverage is ${effectiveSamples} samples; expected ${expectedSamples}.`);
+  }
+  return { sampleRate, effectiveSamples, streamSamples, packetCount: packets.length, largestPacketSamples, timestampsContinuous: true };
+}
+
+function finalizeContinuousAudio(input, output, duration) {
+  const expectedSamples = Math.round(duration * 48000);
+  audioTiming(input, expectedSamples, true);
+  const sourceLoudness = parseLoudness(run("ffmpeg", [
+    "-hide_banner", "-i", input, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-",
+  ], "continuous BGM source loudness"));
+  if (sourceLoudness.integratedLufs === null || sourceLoudness.truePeakDbfs === null) {
+    throw new Error("Continuous BGM source loudness could not be measured.");
+  }
+  const gainDb = Math.min(-15 - sourceLoudness.integratedLufs, -1.5 - sourceLoudness.truePeakDbfs);
+  run("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", "-i", input,
+    "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+    "-af", `volume=${gainDb.toFixed(6)}dB,atrim=duration=${duration},asetpts=N/SR/TB`,
+    "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-t", String(duration), "-movflags", "+faststart", output,
+  ], "continuous BGM fixed-gain normalization");
+  return {
+    mode: "fixed-gain", gainDb: Number(gainDb.toFixed(6)), sourceLoudness,
+    targetIntegratedLufs: -15, targetTruePeakDbfs: -1.5,
+    timing: audioTiming(output, expectedSamples, true),
+  };
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const projectDir = path.resolve(args.project || ".");
@@ -70,7 +132,18 @@ async function main() {
   await Promise.all([mkdir(outputDir, { recursive: true }), mkdir(qaDir, { recursive: true })]);
 
   const config = JSON.parse(await readFile(path.join(projectDir, "video.config.json"), "utf8"));
-  run(
+  const sceneBased = config.template === "split-overlay" && config.schemaVersion === 2;
+  let sceneAudio = null;
+  if (sceneBased) {
+    run(process.execPath, [path.join(projectDir, "scripts/validate-project.mjs"), "--project", projectDir], "scene contract validation");
+    const { muxPreparedAudio } = await import("./continuous-audio.mjs");
+    const manifest = JSON.parse(await readFile(path.join(projectDir, "source-manifest.json"), "utf8"));
+    sceneAudio = await muxPreparedAudio(input, path.resolve(projectDir, config.bgm), output, config.duration, manifest.bgm.preparedSha256);
+  }
+  const continuousAudio = sceneAudio || (config.template === "split-overlay"
+    ? finalizeContinuousAudio(input, output, Number(config.duration))
+    : null);
+  if (!continuousAudio) run(
     "ffmpeg",
     [
       "-hide_banner",
@@ -115,7 +188,7 @@ async function main() {
   const lastFrame = path.join(qaDir, "last-frame.png");
   const contactSheet = path.join(qaDir, "contact-sheet.jpg");
   const lastAt = Math.max(0, duration - 0.05).toFixed(3);
-  const coverAt = Math.min(0.2, Math.max(0.05, duration / 8)).toFixed(3);
+  const coverAt = (sceneBased ? 0.4 : Math.min(0.2, Math.max(0.05, duration / 8))).toFixed(3);
 
   for (const [at, target] of [
     ["0.050", firstFrame],
@@ -187,15 +260,22 @@ async function main() {
   }
   if (loudness.truePeakDbfs === null) errors.push("true peak could not be measured");
   else if (loudness.truePeakDbfs > -1) errors.push(`true peak is too high: ${loudness.truePeakDbfs} dBFS`);
-  if (loopSsim === null) errors.push("loop SSIM could not be measured");
-  else if (loopSsim < 0.9) errors.push(`first/last frame loop SSIM is too low: ${loopSsim}`);
+  if (!sceneBased && loopSsim === null) errors.push("loop SSIM could not be measured");
+  else if (!sceneBased && loopSsim < 0.9) errors.push(`first/last frame loop SSIM is too low: ${loopSsim}`);
   if (blackDurations.some((value) => value > 1)) errors.push(`black segment exceeds one second: ${Math.max(...blackDurations)}s`);
   else if (blackDurations.some((value) => value > 0.65)) warnings.push("dark loop transition is longer than 0.65 seconds");
 
+  let sceneQuality;
+  if (sceneBased) {
+    const { validateSceneOutput } = await import("./scene-output-qa.mjs");
+    sceneQuality = await validateSceneOutput(projectDir, output, config);
+    if (!sceneQuality.ok) errors.push("Rendered scene checks failed; see qa/scene-output-qa.json");
+  }
   const report = {
     ok: errors.length === 0,
     errors,
     warnings,
+    ...(sceneBased ? { deliveryReady: false, status: "machine-checks-only; visual and playback review required", sceneQuality } : {}),
     media: {
       duration,
       width: video.width,
@@ -208,6 +288,7 @@ async function main() {
       truePeakDbfs: loudness.truePeakDbfs,
       loopSsim,
       blackDurations,
+      ...(continuousAudio ? { audioNormalization: continuousAudio } : {}),
     },
     artifacts: {
       video: path.relative(projectDir, output),
@@ -221,7 +302,7 @@ async function main() {
       "BGM is instrumental and contains no voice or lyrics",
       "all source images are direct, readable, and factually matched",
       "top and bottom WeChat safe zones are clear",
-      "two consecutive loops have no visible or audible jump",
+      sceneBased ? "four normal-speed plays confirm legibility and continuous source music within each play" : "two consecutive loops have no visible or audible jump",
     ],
   };
 
